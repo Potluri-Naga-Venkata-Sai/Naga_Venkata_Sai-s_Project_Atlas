@@ -113,10 +113,24 @@ def plan_collision_free_path(
         path.append(nodes[curr])
         curr = parent[curr]
     path.reverse()
-    return path
+
+    # Greedy shortcutting: skip intermediate waypoints when direct segment is collision-free
+    pruned = []
+    curr_q = start_joints
+    i = 0
+    while i < len(path):
+        furthest = i
+        for j in range(len(path) - 1, i, -1):
+            if segment_is_clear(client, curr_q, path[j]):
+                furthest = j
+                break
+        pruned.append(path[furthest])
+        curr_q = path[furthest]
+        i = furthest + 1
+    return pruned
 
 
-def execute_planned_move(client: AtlasClient, goal_pose: dict, speed_scale: float = 0.8) -> None:
+def execute_planned_move(client: AtlasClient, goal_pose: dict, speed_scale: float = 1.0) -> None:
     state = client.get_robot_state()["data"]
     start_joints = extract_joints(state)
     path = plan_collision_free_path(client, start_joints, goal_pose)
@@ -136,17 +150,17 @@ def grasp_with_retry(client: AtlasClient, obj_id: str, max_attempts: int = 4) ->
         pos = extract_position(obj_data)
         yaw = extract_yaw(obj_data)
 
-        hover_pose = {"position": [pos[0], pos[1], pos[2] + 0.14], "yaw": yaw}
+        hover_pose = {"position": [pos[0], pos[1], pos[2] + 0.09], "yaw": yaw}
         grasp_pose = {"position": [pos[0], pos[1], pos[2]], "yaw": yaw}
 
         if attempt == 1:
-            execute_planned_move(client, hover_pose, speed_scale=0.8)
+            execute_planned_move(client, hover_pose, speed_scale=1.0)
         else:
-            client.move_to_pose(hover_pose, {"mode": "linear", "speedScale": 0.5})
+            client.move_to_pose(hover_pose, {"mode": "linear", "speedScale": 1.0})
 
-        desc = client.move_to_pose(grasp_pose, {"mode": "linear", "speedScale": 0.4})
+        desc = client.move_to_pose(grasp_pose, {"mode": "linear", "speedScale": 1.0})
         if not desc.get("ok"):
-            execute_planned_move(client, grasp_pose, speed_scale=0.4)
+            execute_planned_move(client, grasp_pose, speed_scale=1.0)
 
         close_res = client.close_gripper()
         grip_data = client.inspect_gripper().get("data") or {}
@@ -168,7 +182,7 @@ def grasp_with_retry(client: AtlasClient, obj_id: str, max_attempts: int = 4) ->
 
         if close_res.get("ok") and close_res.get("code") != "GRIPPER_SLIP_FAULT" and (holding or close_res.get("code") == "OK"):
             print(f"[mission] Grasped {obj_id} on attempt {attempt}.")
-            client.move_to_pose(hover_pose, {"mode": "linear", "speedScale": 0.5})
+            client.move_to_pose(hover_pose, {"mode": "linear", "speedScale": 1.0})
             return
 
         print(f"[mission] Grasp attempt {attempt} failed ({close_res.get('code')}). Retrying...")
@@ -189,24 +203,22 @@ def run_mission(client: AtlasClient) -> None:
     grasp_with_retry(client, "EM-01")
 
     pre_place_pose = {
-        "position": [dest_pos[0], dest_pos[1], dest_pos[2] + 0.18],
+        "position": [dest_pos[0], dest_pos[1], dest_pos[2] + 0.10],
         "yaw": dest_yaw,
     }
-    execute_planned_move(client, pre_place_pose, speed_scale=0.8)
+    execute_planned_move(client, pre_place_pose, speed_scale=1.0)
 
     place_pose = {
         "position": [dest_pos[0], dest_pos[1], dest_pos[2] + 0.01],
         "yaw": dest_yaw,
     }
-    desc = client.move_to_pose(place_pose, {"mode": "linear", "speedScale": 0.4})
+    desc = client.move_to_pose(place_pose, {"mode": "linear", "speedScale": 1.0})
     if not desc.get("ok"):
-        execute_planned_move(client, place_pose, speed_scale=0.4)
+        execute_planned_move(client, place_pose, speed_scale=1.0)
 
     rel = client.open_gripper()
     if not rel.get("ok"):
         raise RuntimeError(f"open_gripper failed: {rel}")
-
-    client.move_to_pose(pre_place_pose, {"mode": "linear", "speedScale": 0.6})
 
     status = client.get_mission_status()
     print(f"[mission] Final status: {status}")
